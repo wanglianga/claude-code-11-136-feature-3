@@ -14,7 +14,7 @@ describe('工程导入导出', () => {
   it('导出文件含原文、输入与执行设置，不含任何执行结果', () => {
     const file = buildExport(base);
     expect(file.format).toBe('regex-lab-experiment');
-    expect(file.version).toBe(1);
+    expect(file.version).toBe(2);
     expect(file.experiment.pattern).toBe('(a|aa)*b');
     expect(file.experiment.input).toBe('aaaab');
     expect(file.experiment.engine).toBe('nfa');
@@ -76,5 +76,49 @@ describe('工程导入导出', () => {
     expect(c.ok).toBe(true);
     expect(runMatch(c.compiled!, '', 'backtrack').verdict).toBe('match');
     expect(runMatch(c.compiled!, 'x', 'backtrack').verdict).toBe('reject');
+  });
+
+  it('词法规则集随工程往返：只存规则与源码，导入后按相同优先次序复算', () => {
+    const spec = {
+      initialMode: 'INIT',
+      rules: [
+        { name: 'KW_if', pattern: 'if', mode: 'INIT', skip: false, nextMode: 'INIT' },
+        { name: 'IDENT', pattern: '[a-z]+', mode: 'INIT', skip: false, nextMode: 'INIT' },
+        { name: 'SPACE', pattern: ' ', mode: 'INIT', skip: true, nextMode: 'INIT' },
+      ],
+    };
+    const file = buildExport({ ...base, lexSpec: spec, lexInput: 'if ifx for foreach format if ifx\n' });
+    expect(file.experiment.lex).toBeDefined();
+    expect(file.experiment.lex!.initialMode).toBe('INIT');
+    expect(file.experiment.lex!.rules).toHaveLength(3);
+    expect(JSON.stringify(file)).not.toContain('tokens');
+    const exp = parseImport(JSON.stringify(file));
+    expect(exp.lexSpec).toEqual(spec);
+    expect(exp.lexInput).toBe('if ifx for foreach format if ifx\n');
+  });
+
+  it('旧版 v1 工程仍可导入（无 lex 字段）', () => {
+    const v1 = {
+      format: 'regex-lab-experiment',
+      version: 1,
+      exportedAt: 'x',
+      experiment: { name: 'v1', pattern: 'a*', input: 'aaa', engine: 'nfa', budget: { maxEvents: 10, maxExpansions: 10 } },
+    };
+    const exp = parseImport(JSON.stringify(v1));
+    expect(exp.pattern).toBe('a*');
+    expect(exp.lexSpec).toBeUndefined();
+    expect(exp.lexInput).toBeUndefined();
+  });
+
+  it('非法 lex 结构被拒绝', () => {
+    expect(() =>
+      parseImport(
+        JSON.stringify({
+          format: 'regex-lab-experiment',
+          version: 2,
+          experiment: { pattern: '', input: '', engine: 'nfa', lex: { initialMode: 'A', rules: 'x', input: '' } },
+        }),
+      ),
+    ).toThrow(ImportValidationError);
   });
 });

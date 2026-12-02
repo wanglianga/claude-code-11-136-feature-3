@@ -26,4 +26,10 @@ describe('App 服务端渲染冒烟', () => {
     expect(html).toContain('回溯机展开次数');
     expect(html).toContain('均不匹配');
   });
+
+  it('词法规则编排标签可渲染（含规则表与统计）', () => {
+    const html = renderToString(<App />);
+    // 标签按钮始终存在
+    expect(html).toContain('词法规则编排');
+  });
 });

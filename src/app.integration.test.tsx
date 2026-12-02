@@ -149,4 +149,45 @@ describe('App 真实 DOM 交互', () => {
     expect(container.textContent).toContain('预算耗尽');
     expect(container.textContent).toContain('尚未完成');
   });
+
+  it('词法规则编排：if ifx 产出关键字 if 与完整标识符 ifx，并展示规模', async () => {
+    await mount();
+    await act(async () => {
+      buttonByText('词法规则编排').click();
+      await flush();
+    });
+    expect(container.textContent).toContain('词法规则编排实验台');
+    expect(container.querySelector('.rules-table')).toBeTruthy();
+    // 预设源码为 'if ifx for foreach format if ifx\n'
+    expect(container.textContent).toContain('KW_if');
+    expect(container.textContent).toContain('IDENT');
+    expect(container.textContent).toContain('读取码点');
+    expect(container.textContent).toContain('自动机状态');
+    // 可见 token 里 ifx 应被完整识别为标识符（不是 if + x）
+    const rows = [...container.querySelectorAll('.token-row')];
+    const identTexts = rows
+      .filter((r) => r.querySelector('.strong')?.textContent === 'IDENT')
+      .map((r) => r.querySelector('.token-text')?.textContent ?? '');
+    expect(identTexts).toContain('"ifx"');
+  });
+
+  it('词法规则编排：修改规则后旧词流失效并重新解释', async () => {
+    await mount();
+    await act(async () => {
+      buttonByText('词法规则编排').click();
+      await flush();
+    });
+    // 找到规则 0 的基础表达式输入（KW_if 的 pattern = 'if'）。
+    const patternInputs = [...container.querySelectorAll('.rules-table input.pattern-cell')] as HTMLInputElement[];
+    expect(patternInputs.length).toBeGreaterThan(0);
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(patternInputs[0], 'a**'); // 非法表达式
+      patternInputs[0].dispatchEvent(new window.Event('input', { bubbles: true }));
+      await flush();
+    });
+    expect(container.textContent).toContain('未通过发布前校验');
+    // 旧 token 列表不应继续展示。
+    expect(container.querySelector('.token-list')).toBeFalsy();
+  });
 });

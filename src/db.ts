@@ -1,7 +1,9 @@
 // IndexedDB 持久化：实验以原文、输入与执行设置保存；
 // 重新打开时不恢复旧结果，而是按同一语义重新编译、重新匹配。
+// 词法规则集同样只保存规则与原文，重开时按相同优先次序重新编译并复算词流。
 
 import type { EngineKind, MatchBudget } from './engine/types';
+import type { LexerSpec } from './lex/types';
 
 export interface SavedExperiment {
   id: string;
@@ -12,10 +14,13 @@ export interface SavedExperiment {
   budget: MatchBudget;
   createdAt: number;
   updatedAt: number;
+  /** 词法规则集（可选）：仅保存规则与源码，不保存任何旧词流。 */
+  lexSpec?: LexerSpec;
+  lexInput?: string;
 }
 
 const DB_NAME = 'regex-lab-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE = 'experiments';
 
 let dbPromise: Promise<IDBDatabase> | null = null;

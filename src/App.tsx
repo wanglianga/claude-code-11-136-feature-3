@@ -7,8 +7,11 @@ import { AstTree } from './components/AstTree';
 import { NfaGraph } from './components/NfaGraph';
 import { EventList } from './components/EventList';
 import { BenchmarkPanel } from './components/BenchmarkPanel';
+import { LexerView } from './components/LexerView';
 import { deleteExperiment, listExperiments, newId, saveExperiment, type SavedExperiment } from './db';
 import { buildExport, downloadJson, parseImport, ImportValidationError } from './persistence';
+import { getLexPresets } from './lex/index';
+import type { LexerSpec } from './lex/types';
 
 interface Preset {
   name: string;
@@ -28,7 +31,7 @@ const PRESETS: Preset[] = [
   { name: '错误恢复：倒序范围', pattern: '[z-a]', input: 'z' },
 ];
 
-type Tab = 'nfa' | 'ast' | 'benchmark' | 'saved';
+type Tab = 'nfa' | 'ast' | 'benchmark' | 'lexer' | 'saved';
 
 export default function App() {
   const [pattern, setPattern] = useState('(a|aa)*b');
@@ -43,6 +46,14 @@ export default function App() {
   const [name, setName] = useState('未命名实验');
   const [toast, setToast] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+
+  // 词法实验台状态：规则集、源码输入、词流游标与播放。
+  const defaultLex = getLexPresets()[0];
+  const [lexSpec, setLexSpec] = useState<LexerSpec>(defaultLex.spec);
+  const [lexInput, setLexInput] = useState(defaultLex.sampleInput);
+  const [lexCursor, setLexCursor] = useState(0);
+  const [lexPlaying, setLexPlaying] = useState(false);
+
   const fileRef = useRef<HTMLInputElement>(null);
 
   // 编译只依赖表达式：更换表达式即废掉旧编译产物（useMemo 重新生成）。
@@ -80,6 +91,20 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // 词流逐 token 播放由 LexerView 内部驱动（它知道 token 总数，可在末尾自动停）。
+
+  const handleLexSpecChange = (spec: LexerSpec, note?: string) => {
+    setLexSpec(spec);
+    setLexCursor(0);
+    setLexPlaying(false);
+    if (note) setToast(note);
+  };
+  const handleLexInputChange = (v: string) => {
+    setLexInput(v);
+    setLexCursor(0);
+    setLexPlaying(false);
+  };
+
   const event = result && result.events.length > 0 ? result.events[Math.min(cursor, result.events.length - 1)] : null;
   const activeSpan = hoverSpan ?? event?.span ?? null;
 
@@ -96,6 +121,8 @@ export default function App() {
       budget,
       createdAt: now,
       updatedAt: now,
+      lexSpec: lexSpec,
+      lexInput: lexInput,
     };
     await saveExperiment(exp);
     setCurrentId(exp.id);
@@ -112,6 +139,10 @@ export default function App() {
     setEngine('backtrack');
     setBudget({ ...DEFAULT_BUDGET });
     setTab('nfa');
+    setLexSpec(defaultLex.spec);
+    setLexInput(defaultLex.sampleInput);
+    setLexCursor(0);
+    setLexPlaying(false);
   };
 
   const handleOpen = (exp: SavedExperiment) => {
@@ -122,8 +153,12 @@ export default function App() {
     setInput(exp.input);
     setEngine(exp.engine);
     setBudget({ ...exp.budget });
+    setLexSpec(exp.lexSpec ?? defaultLex.spec);
+    setLexInput(exp.lexInput ?? defaultLex.sampleInput);
+    setLexCursor(0);
+    setLexPlaying(false);
     setTab('nfa');
-    setToast(`已重开实验「${exp.name}」，匹配已按同一语义重算`);
+    setToast(`已重开实验「${exp.name}」，匹配与词流已按同一语义重算`);
   };
 
   const handleDelete = async (id: string) => {
@@ -133,8 +168,8 @@ export default function App() {
   };
 
   const handleExport = () => {
-    downloadJson(buildExport({ name, pattern, input, engine, budget }));
-    setToast('工程已导出：含表达式原文、输入与执行设置（不含旧结果）');
+    downloadJson(buildExport({ name, pattern, input, engine, budget, lexSpec, lexInput }));
+    setToast('工程已导出：含表达式原文、输入、执行设置与词法规则集（不含旧结果/旧词流）');
   };
 
   const handleImportFile = async (file: File) => {
@@ -164,7 +199,7 @@ export default function App() {
       <header className="app-header">
         <h1>正则构造与匹配实验台</h1>
         <p className="subtitle">
-          自实现解析 · Thompson NFA · 回溯 / 集合模拟双引擎 · 全程单步可检查 · 本地 IndexedDB 持久化
+          自实现解析 · Thompson NFA · 回溯 / 集合模拟双引擎 · 词法规则编排（最长接受竞争）· 全程单步可检查 · 本地 IndexedDB 持久化
         </p>
       </header>
 
@@ -309,6 +344,7 @@ export default function App() {
               <button className={tab === 'nfa' ? 'tab active' : 'tab'} onClick={() => setTab('nfa')}>Thompson 自动机</button>
               <button className={tab === 'ast' ? 'tab active' : 'tab'} onClick={() => setTab('ast')}>解析结构 AST</button>
               <button className={tab === 'benchmark' ? 'tab active' : 'tab'} onClick={() => setTab('benchmark')}>(a|aa)*b 对照基准</button>
+              <button className={tab === 'lexer' ? 'tab active' : 'tab'} onClick={() => setTab('lexer')}>词法规则编排</button>
               <button className={tab === 'saved' ? 'tab active' : 'tab'} onClick={() => setTab('saved')}>已存实验 ({saved.length})</button>
             </div>
 
@@ -328,10 +364,23 @@ export default function App() {
               <AstTree ast={compiled.compiled.ast} activeSpan={activeSpan} onHoverSpan={setHoverSpan} />
             )}
             {tab === 'benchmark' && <BenchmarkPanel />}
+            {tab === 'lexer' && (
+              <LexerView
+                spec={lexSpec}
+                onSpecChange={handleLexSpecChange}
+                input={lexInput}
+                onInputChange={handleLexInputChange}
+                cursor={lexCursor}
+                onCursorChange={setLexCursor}
+                playing={lexPlaying}
+                onPlayingChange={setLexPlaying}
+                onToast={setToast}
+              />
+            )}
             {tab === 'saved' && (
               <SavedList saved={saved} onOpen={handleOpen} onDelete={handleDelete} currentId={currentId} />
             )}
-            {!compiled.ok && tab !== 'benchmark' && tab !== 'saved' && (
+            {!compiled.ok && tab !== 'benchmark' && tab !== 'saved' && tab !== 'lexer' && (
               <div className="placeholder">
                 <p className="error-text">表达式未通过解析，没有可展示的编译结构。</p>
                 <p className="hint-text">修正上面的语法错误后，NFA 与 AST 会重新生成；错误恢复不会复用任何旧编译产物。</p>
